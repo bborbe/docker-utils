@@ -1,0 +1,193 @@
+version: 2
+
+# The eight CLIs this repo ships — one build each, all from the same tag.
+project_name: docker-utils
+
+builds:
+  - id: docker-remote-repositories
+    binary: docker-remote-repositories
+    main: ./cmd/docker-remote-repositories
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: docker-remote-sha-for-tag
+    binary: docker-remote-sha-for-tag
+    main: ./cmd/docker-remote-sha-for-tag
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: docker-remote-size-repositories
+    binary: docker-remote-size-repositories
+    main: ./cmd/docker-remote-size-repositories
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: docker-remote-size-tags
+    binary: docker-remote-size-tags
+    main: ./cmd/docker-remote-size-tags
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: docker-remote-tag-delete
+    binary: docker-remote-tag-delete
+    main: ./cmd/docker-remote-tag-delete
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: docker-remote-tag-exists
+    binary: docker-remote-tag-exists
+    main: ./cmd/docker-remote-tag-exists
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: docker-remote-tags
+    binary: docker-remote-tags
+    main: ./cmd/docker-remote-tags
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+  - id: dockerhub-cleaner
+    binary: dockerhub-cleaner
+    main: ./cmd/dockerhub-cleaner
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+# ONE archive per os/arch carrying all eight binaries. The cask format has a
+# single url/sha256 per platform, so a cask installing eight binaries can only
+# work when they all live in the same archive — separate archives would give
+# the cask eight urls and no way to pick.
+archives:
+  - id: docker-utils
+    ids:
+      - docker-remote-repositories
+      - docker-remote-sha-for-tag
+      - docker-remote-size-repositories
+      - docker-remote-size-tags
+      - docker-remote-tag-delete
+      - docker-remote-tag-exists
+      - docker-remote-tags
+      - dockerhub-cleaner
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: bborbe
+    name: docker-utils
+
+  # `mode` governs the release NOTES only. This workflow is triggered by
+  # `release: published`, so the Release already exists with notes from the
+  # auto-release step. Keep them; `append` would stack goreleaser's generated
+  # commit list underneath on every run.
+  mode: keep-existing
+
+  # Retry safety. Assets upload before the cask step, so a run that fails at
+  # the cask leaves them behind and the next attempt dies with
+  # `422 Validation Failed [Code:already_exists]` until they are deleted by hand.
+  # This makes goreleaser delete and re-upload on 422.
+  replace_existing_artifacts: true
+
+homebrew_casks:
+  - name: docker-utils
+    description: "Docker Hub and registry helpers: remote tags, sizes, existence checks and cleanup"
+    homepage: "https://github.com/bborbe/docker-utils"
+    repository:
+      owner: bborbe
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: goreleaser-bot
+      email: goreleaser@benjamin-borbe.de
+    # All eight CLIs from the one archive above. `binaries` is the multi-binary
+    # key: every name listed is installed into the cask's bin directory.
+    binaries:
+      - docker-remote-repositories
+      - docker-remote-sha-for-tag
+      - docker-remote-size-repositories
+      - docker-remote-size-tags
+      - docker-remote-tag-delete
+      - docker-remote-tag-exists
+      - docker-remote-tags
+      - dockerhub-cleaner
+    # The binaries are unsigned; strip the download quarantine so they run
+    # without a Gatekeeper "unidentified developer" prompt on first use.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/docker-remote-repositories"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/docker-remote-sha-for-tag"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/docker-remote-size-repositories"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/docker-remote-size-tags"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/docker-remote-tag-delete"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/docker-remote-tag-exists"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/docker-remote-tags"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/dockerhub-cleaner"], must_succeed: false
+          end
