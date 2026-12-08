@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: update Go to 1.27.5 and github.com/bborbe/argument/v2 to v2.13.14
+
 ## v1.8.0
 
 - feat: publish the eight CLIs as a Homebrew cask from a GoReleaser release
