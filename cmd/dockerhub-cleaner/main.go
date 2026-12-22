@@ -39,6 +39,9 @@ func main() {
 	if err := app.run(ctx); err != nil {
 		glog.Exitf("application failed: %+v", err)
 	}
+	if ctx.Err() != nil {
+		glog.Exitf("application cancelled")
+	}
 	glog.V(0).Infof("application finished")
 	os.Exit(0)
 }
