@@ -14,46 +14,51 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
-	"testing"
 	"time"
+
+	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/gomega"
 )
 
 var (
-	buildOnce sync.Once
-	builtBin  string
-	errBuild  error
+	signalBuildOnce sync.Once
+	signalBinary    string
+	errSignalBuild  error
 )
 
-func cliBinary(t *testing.T) string {
-	t.Helper()
-	buildOnce.Do(func() {
+func cliBinary() string {
+	signalBuildOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "dockerhub-cleaner-signal-bin-*")
 		if err != nil {
-			errBuild = err
+			errSignalBuild = err
 			return
 		}
-		builtBin = filepath.Join(dir, "dockerhub-cleaner")
-		cmd := exec.Command("go", "build", "-o", builtBin, "github.com/bborbe/docker-utils/cmd/dockerhub-cleaner")
+		signalBinary = filepath.Join(dir, "dockerhub-cleaner")
+		cmd := exec.Command("go", "build", "-o", signalBinary, "github.com/bborbe/docker-utils/cmd/dockerhub-cleaner")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			errBuild = fmt.Errorf("go build: %v\n%s", err, out)
+			errSignalBuild = fmt.Errorf("go build: %v\n%s", err, out)
 		}
 	})
-	if errBuild != nil {
-		t.Fatalf("build dockerhub-cleaner binary: %v", errBuild)
-	}
-	return builtBin
+	Expect(errSignalBuild).NotTo(HaveOccurred())
+	return signalBinary
 }
 
-// hangingProxy accepts connections and never answers, so the HTTPS request
-// through it blocks until the context is cancelled.
-func hangingProxy(t *testing.T) (string, func()) {
-	t.Helper()
+type hangingProxy struct {
+	url      string
+	accepted int64
+	cleanup  func()
+}
+
+// newHangingProxy accepts connections and never answers, so the HTTPS request
+// through it blocks until the context is cancelled. accepted counts the
+// connections the binary opened, proving it reached the blocked request.
+func newHangingProxy() *hangingProxy {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	Expect(err).NotTo(HaveOccurred())
+	proxy := &hangingProxy{url: "http://" + listener.Addr().String()}
 	var mu sync.Mutex
 	var conns []net.Conn
 	go func() {
@@ -62,12 +67,13 @@ func hangingProxy(t *testing.T) (string, func()) {
 			if acceptErr != nil {
 				return
 			}
+			atomic.AddInt64(&proxy.accepted, 1)
 			mu.Lock()
 			conns = append(conns, conn)
 			mu.Unlock()
 		}
 	}()
-	return "http://" + listener.Addr().String(), func() {
+	proxy.cleanup = func() {
 		_ = listener.Close()
 		mu.Lock()
 		for _, conn := range conns {
@@ -75,6 +81,7 @@ func hangingProxy(t *testing.T) (string, func()) {
 		}
 		mu.Unlock()
 	}
+	return proxy
 }
 
 type signalRun struct {
@@ -83,51 +90,48 @@ type signalRun struct {
 	output   string
 }
 
-func runUntilSignal(t *testing.T, sig syscall.Signal, env []string, args ...string) signalRun {
-	t.Helper()
-	cmd := exec.Command(cliBinary(t), args...)
+// runUntilSignal starts the binary, waits until proveBlocked confirms the
+// blocked state was reached (never a bare sleep: a signal sent before the
+// handler is installed kills the process by default and would read as a pass),
+// sends sig and waits for exit.
+func runUntilSignal(sig syscall.Signal, env []string, proveBlocked func(), args ...string) signalRun {
+	cmd := exec.Command(cliBinary(), args...)
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatalf("stdin pipe: %v", err)
-	}
+	Expect(err).NotTo(HaveOccurred())
 	defer func() { _ = stdin.Close() }()
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start: %v", err)
-	}
+	Expect(cmd.Start()).To(Succeed())
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
-	time.Sleep(time.Second)
+	proveBlocked()
 	select {
-	case err := <-done:
-		t.Fatalf("process exited before signal (%v):\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
+	case waitErr := <-done:
+		Fail(fmt.Sprintf("process exited before signal (%v):\nstdout: %s\nstderr: %s", waitErr, stdout.String(), stderr.String()))
 	default:
 	}
 
-	if err := cmd.Process.Signal(sig); err != nil {
-		t.Fatalf("send %s: %v", sig, err)
-	}
+	Expect(cmd.Process.Signal(sig)).To(Succeed())
 	start := time.Now()
 	select {
-	case err := <-done:
+	case waitErr := <-done:
 		elapsed := time.Since(start)
 		code := 0
-		if err != nil {
+		if waitErr != nil {
 			var exitErr *exec.ExitError
-			if !stderrors.As(err, &exitErr) {
-				t.Fatalf("wait: %v", err)
+			if !stderrors.As(waitErr, &exitErr) {
+				Fail(fmt.Sprintf("wait: %v", waitErr))
 			}
 			code = exitErr.ExitCode()
 		}
 		return signalRun{exitCode: code, elapsed: elapsed, output: stdout.String() + stderr.String()}
 	case <-time.After(5 * time.Second):
 		_ = cmd.Process.Kill()
-		t.Fatalf("process still running 5s after %s:\nstdout: %s\nstderr: %s", sig, stdout.String(), stderr.String())
+		Fail(fmt.Sprintf("process still running 5s after %s:\nstdout: %s\nstderr: %s", sig, stdout.String(), stderr.String()))
 		return signalRun{}
 	}
 }
@@ -147,27 +151,32 @@ func signalEnv(overrides map[string]string) []string {
 	return env
 }
 
-func TestDockerhubCleanerStopsOnSignalBlockedOnHTTPS(t *testing.T) {
-	proxyURL, cleanup := hangingProxy(t)
-	defer cleanup()
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
-		t.Run(sig.String(), func(t *testing.T) {
-			env := signalEnv(map[string]string{
-				"HTTPS_PROXY": proxyURL,
-				"https_proxy": proxyURL,
-				"HTTP_PROXY":  proxyURL,
-				"http_proxy":  proxyURL,
-				"NO_PROXY":    "",
-				"no_proxy":    "",
-			})
-			result := runUntilSignal(t, sig, env,
-				"-url", "https://registry-1.docker.io", "-username", "test", "-max-age", "2400h")
-			if result.exitCode == 0 {
-				t.Errorf("exit status = 0 after %s, want non-zero\noutput: %s", sig, result.output)
-			}
-			if result.elapsed >= time.Second {
-				t.Errorf("exit took %v after %s, want under 1s", result.elapsed, sig)
-			}
+var _ = Describe("Dockerhub Cleaner signal handling", func() {
+	runBlocked := func(sig syscall.Signal) {
+		proxy := newHangingProxy()
+		defer proxy.cleanup()
+		env := signalEnv(map[string]string{
+			"HTTPS_PROXY": proxy.url,
+			"https_proxy": proxy.url,
+			"HTTP_PROXY":  proxy.url,
+			"http_proxy":  proxy.url,
+			"NO_PROXY":    "",
+			"no_proxy":    "",
 		})
+		result := runUntilSignal(sig, env, func() {
+			Eventually(func() int64 { return atomic.LoadInt64(&proxy.accepted) }, 15*time.Second, 50*time.Millisecond).
+				Should(BeNumerically(">", 0))
+		}, "-url", "https://registry-1.docker.io", "-username", "test", "-max-age", "2400h")
+		// Exit code -1 is a signal-killed process, not the fix's non-zero exit.
+		Expect(result.exitCode).To(BeNumerically(">", 0), "output: %s", result.output)
+		Expect(result.elapsed).To(BeNumerically("<", time.Second))
 	}
-}
+
+	It("exits non-zero within 1s when SIGINT cancels the blocked HTTPS request", func() {
+		runBlocked(syscall.SIGINT)
+	})
+
+	It("exits non-zero within 1s when SIGTERM cancels the blocked HTTPS request", func() {
+		runBlocked(syscall.SIGTERM)
+	})
+})
