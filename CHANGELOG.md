@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: exit non-zero when SIGINT or SIGTERM cancels `dockerhub-cleaner` instead of `os.Exit(0)`
+
 ## v1.8.1
 
 - chore: update Go to 1.27.5 and github.com/bborbe/argument/v2 to v2.13.14
