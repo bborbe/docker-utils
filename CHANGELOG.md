@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v1.8.2
 
 - fix: exit non-zero when SIGINT or SIGTERM cancels `dockerhub-cleaner` instead of `os.Exit(0)`
 
