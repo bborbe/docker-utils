@@ -1,0 +1,21 @@
+# Releases belong to .maintainer.yaml (release.autoRelease), so autoRelease stays false here.
+autoRelease: false
+autoGeneratePrompts: true
+validationPrompt: docs/dod.md
+workflow: direct
+# The sync with master stashes the spec file for a moment. With the default of 500 ms the spec watcher
+# can pick it up in between and break the restore ("stash pop failed"), so wait longer.
+debounceMs: 10000
+env:
+  GOPATH: /home/node/go
+  GOCACHE: /home/node/.cache/go-build
+  GOLANGCI_LINT_CACHE: /home/node/.cache/golangci-lint
+  # Repository metadata can be masked in the container; without this `go list ./...` fails on VCS stamping.
+  GOFLAGS: "-buildvcs=false"
+extraMounts:
+  - src: ${GOPATH}/pkg
+    dst: /home/node/go/pkg
+  - src: ${HOST_CACHE_DIR}/go-build
+    dst: /home/node/.cache/go-build
+  - src: ${HOST_CACHE_DIR}/golangci-lint
+    dst: /home/node/.cache/golangci-lint
